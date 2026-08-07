@@ -585,3 +585,57 @@ The open part is not which is fastest; it is whether (3)'s partial answer is
 acceptable, or whether a callable keyword has to be a *value* to be worth
 having. Decide after measuring (1) — if it does not show up against the corpus,
 the simplest version wins and the question was cheap.
+
+**Q40 — Do `->` and `->>` earn their place, and what would show it?** *(Filed
+2026-08-07. Built and measured on the `sugar-threading` branch; nothing merged.)*
+Threading was written as two recursive prelude macros and scored against the
+report program (`notes/threading-on-the-report-program.md`). The macros work and
+cost 27 lines; **the evidence does not support adding them**, which is why this
+is a question and not ADR-066.
+
+Three findings, all measured:
+
+1. **Ergonomics did not appear.** Rewriting the report program's two pipelines
+   with `->>` produced identical output and went from 13 code lines to 18, from
+   45 open parens to 46, and from max nesting depth 7 to 6. Threading spent five
+   lines to buy one nesting level. The cause is the program: both chains are
+   four steps, and none of the four programs written so far has one long enough
+   for the inside-out read to be what hurts.
+2. **Error attribution degrades, and how much depends on the chain.** ADR-026
+   stamps a node the macro *built* as `Generated(call site)`, and threading
+   builds the call form — that is the whole feature — so a fault in a step is
+   reported at the arrow. With unique step names the message still names the
+   function and the error is recoverable. With a repeated name it is not: two
+   `map` steps, one wrong, and the diagnostic points at neither. A chain over a
+   collection repeats `map`/`filter` as a matter of course. `ETHOS.md` puts error
+   quality outside the priority ranking, so this is the finding that decides it.
+3. **A bare-symbol step cannot be supported without a new core name.** Clojure
+   allows `(-> x f)`. Telling a symbol from a list while expanding needs a
+   `seq?`; the core has `contains?` and `empty?` and no other predicate, so the
+   convenience means a name in a closed core (ADR-007). The branch refuses the
+   bare form at expansion instead, which is a restriction on Clojure's surface
+   rather than an invention.
+
+**What would answer it: a program with a chain long enough that the nesting is
+the thing that hurts.** That is the same evidence standard ADR-046 through
+ADR-050 each met — a program that had already wanted the thing — and threading
+is the first candidate that has failed it. If such a program appears, finding 2
+is still the cost to weigh, and the thing to check first is whether its chains
+repeat a step name.
+
+Two smaller pieces sit behind this one and do not depend on it:
+
+- **ADR-008 is decided and unimplemented.** Reader macros are "registered per
+  file, declared near the top, frozen for that parse", and there is no registry
+  in `src/lib.rs` — only a comment noting the reader has no tokenizer to fight
+  reader-macro dispatch. Any layout or infix sugar (SRFI 49/110/119, and the
+  parked analysis at `project-docs/docs/wallisp/project_incoming/`) needs that
+  hook built first, so the reader half of sugar is further away than ADR-008
+  makes it look.
+- **The reader's own sugar attributes spans by a rule no entry states.** `'x`
+  synthesizes a `quote` symbol with no source text and gives it the span of the
+  punctuation. ADR-026 decides what a *macro*-built node gets and says nothing
+  about a *reader*-built one; the choice lives in a comment at `src/lib.rs`
+  (flagged in `notes/milestone-1-pilot.md` and still true). Finding 2 above is
+  the same subject arriving from the other end, which is why it is written down
+  here rather than left in the comment.

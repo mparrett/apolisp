@@ -19,6 +19,10 @@ pub mod json;
 pub mod tcp;
 #[cfg(feature = "term")]
 pub mod term;
+/// The odd one out: a driver rather than a capability. It installs nothing, so
+/// it is absent from `install` below — see its own header for why it lives here.
+#[cfg(feature = "wasm")]
+pub mod wasm;
 
 /// Every adapter enabled in this build. The single edge each one has on the
 /// VM: cut the module and the matching line here is all that stops compiling.

@@ -21,6 +21,29 @@ fs = []
 tcp = []
 term = ["dep:crossterm"]
 json = ["dep:serde_json"]
+# Not a capability and deliberately not in `default`: the wasm driver is only
+# meaningful with every other feature *cut*, which is why `just wasm` builds it
+# with `--no-default-features`. No dependency, so ADR-014 is untouched — the
+# ABI is three `extern "C"` functions rather than a bindings generator.
+wasm = []
+
+# The browser build only, and kept *out* of `[profile.release]` on purpose:
+# that profile is what `just test-release` exercises, and ETHOS constraint #3
+# cares about the code shape it produces. Size-tuning it would quietly change
+# what every release measurement means. `overflow-checks` is inherited, so the
+# reason the release profile keeps it holds here too.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+# A wasm panic takes the page with it, so the driver returns errors rather than
+# panicking (see `adapters/wasm.rs`); this makes the abort explicit instead of
+# shipping unwind tables no one can use.
+panic = "abort"
+# Nothing reads a wasm backtrace here — the reply the driver builds is the
+# diagnostic, and it comes from the language's own error rendering.
+strip = true
 
 [profile.release]
 # ADR-037 makes *language* arithmetic checked explicitly, so the two profiles

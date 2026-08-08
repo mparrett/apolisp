@@ -21,8 +21,13 @@ smoke:
 # change that breaks a golden in `compile.rs` hides one it also broke in
 # `expand.rs`: the gate reports two failures, you fix two, and the third is
 # still there. Found 2026-08-03 by a change that broke exactly that trio.
+#
+# `--features wasm` because the wasm driver's tests are gated on it and the
+# feature is not in `default`. Without this the gate compiles them away and
+# reports green, which is a test that never runs — worse than no test. It costs
+# nothing: the feature pulls in no dependency and no language semantics.
 test:
-    cargo test --no-fail-fast
+    cargo test --no-fail-fast --features wasm
 
 # Legibility is a governing constraint, so formatting is part of verification
 # rather than a separate ritual. Commit it on its own, never mixed with
@@ -87,6 +92,12 @@ subtract:
     CARGO_TARGET_DIR=target/sub-fs cargo test --no-default-features --features fs
     CARGO_TARGET_DIR=target/sub-term cargo clippy --no-default-features --features term --all-targets -- -D warnings
     CARGO_TARGET_DIR=target/sub-term cargo test --no-default-features --features term
+    # Everything cut *and* a host driver on top — the configuration `just wasm`
+    # ships. It is the only build where "a cut capability is unbound rather than
+    # refused" can be tested, because it is the only one where the capability is
+    # actually absent.
+    CARGO_TARGET_DIR=target/sub-wasm cargo clippy --no-default-features --features wasm --all-targets -- -D warnings
+    CARGO_TARGET_DIR=target/sub-wasm cargo test --no-default-features --features wasm
 
 # BUILD.md's ladder: `merge → soak → tag`. Two of the three legs run anywhere;
 # the leak check needs valgrind and says so rather than passing quietly.
@@ -161,3 +172,21 @@ repl:
 # Constraint #1, on demand. The budget test prints the same numbers per layer.
 lines:
     @wc -l src/*.rs
+
+# The browser build: the language core as a zero-import wasm module.
+#
+# `--no-default-features` is not an optimisation. The wasm driver is only
+# meaningful with every host capability cut, so this is ADR-013's subtraction
+# harness aimed at a real host rather than at a test — and the module importing
+# nothing is what makes BUILD.md rule 5 hold by construction.
+#
+# `cargo rustc --crate-type cdylib` rather than a `[lib]` section, so the native
+# build never pays for a dynamic library it does not use.
+#
+# Not in `verify`, for the reason `smoke` and `test-release` are not: it needs
+# `rustup target add wasm32-unknown-unknown`. The clippy pass is therefore part
+# of this recipe rather than of `lint`, which never sees this module.
+wasm:
+    CARGO_TARGET_DIR=target/wasm-clippy cargo clippy --lib --target wasm32-unknown-unknown --no-default-features --features wasm -- -D warnings
+    CARGO_TARGET_DIR=target/wasm cargo rustc --lib --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm --crate-type cdylib
+    @ls -l target/wasm/wasm32-unknown-unknown/wasm-release/apolisp.wasm | awk '{printf "apolisp.wasm  %.1f KB\n", $5/1024}'

@@ -621,3 +621,114 @@ fn the_editor_shell_still_fits_the_core() {
         );
     }
 }
+
+// --- The wasm driver (`adapters/wasm.rs`) -------------------------------------
+//
+// The other adapters add capability; this one adds a *host*. What is worth
+// pinning is the boundary it presents, because the page on the other side of it
+// cannot be tested here: the three-call sequence, that a session survives
+// between calls, and that malformed input from the host does not panic — which
+// matters more than usual, since the wasm profile sets `panic = "abort"` and a
+// panic there takes the page with it.
+//
+// These run on the host target. Nothing in the module is wasm-specific, which is
+// the point: `just wasm` proves it *builds* for wasm32 and imports nothing, and
+// these prove it *behaves*.
+
+/// Put a string into the module's memory the way a caller does, and evaluate it.
+#[cfg(feature = "wasm")]
+fn wasm_eval(src: &str) -> String {
+    use apolisp::adapters::wasm;
+    let bytes = src.as_bytes();
+    let ptr = wasm::alloc(bytes.len());
+    // SAFETY: `alloc` reserved exactly this many bytes and nothing else holds it.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        let len = wasm::eval(ptr, bytes.len());
+        let out = std::slice::from_raw_parts(wasm::out_ptr(), len);
+        String::from_utf8_lossy(out).into_owned()
+    }
+}
+
+/// One session across calls, and the same transcript the terminal prompt prints.
+///
+/// The sequence is deliberate rather than three independent cases: `bump` is
+/// defined in one call and used two later, which is the milestone 9 property
+/// (ADR-044 parts 2 and 3) reached through a host that has no stdin.
+#[cfg(feature = "wasm")]
+#[test]
+fn the_wasm_driver_keeps_one_session_across_calls() {
+    assert_eq!(wasm_eval("(def x 41)"), "41");
+    assert_eq!(wasm_eval("(defn bump [n] (+ n 1))"), "#<fn>");
+    assert_eq!(wasm_eval("(bump x)"), "42");
+
+    // Emitted output precedes the value, from `vm.emit`'s buffer (ADR-029).
+    // There is no second live output path here, which is what keeps Q33's
+    // terminal problem from arriving in the browser too.
+    assert_eq!(
+        wasm_eval("(println \"hi\")"),
+        "hi\nnil",
+        "emitted output should come before the value"
+    );
+
+    // A fault leaves the session alive, and the state from before it survives.
+    let threw = wasm_eval("(first 1)");
+    assert!(threw.starts_with("--- threw\n"), "got {threw:?}");
+    assert!(threw.contains("not a int"), "got {threw:?}");
+    assert_eq!(wasm_eval("(bump x)"), "42", "the session died on a fault");
+
+    // A read error renders against `<repl>` with a real position, as in
+    // `main.rs` — the file it points into is the line just typed.
+    let unclosed = wasm_eval("(");
+    assert!(unclosed.starts_with("<repl>:1:1:"), "got {unclosed:?}");
+}
+
+/// The subtraction is structural, not enforced. `just wasm` builds with
+/// `--no-default-features`, so `io/open` is not a refused primitive — it is not
+/// a primitive. This pins the difference, because "the sandbox is that the
+/// capability was never compiled in" is the claim ADR-013 lets the browser make.
+#[cfg(all(feature = "wasm", not(feature = "fs")))]
+#[test]
+fn a_cut_capability_is_unbound_rather_than_refused() {
+    let out = wasm_eval("(io/open \"/etc/passwd\" :read)");
+    assert!(out.contains(":unbound"), "got {out:?}");
+}
+
+/// Malformed input from the host is answered, not panicked on.
+#[cfg(feature = "wasm")]
+#[test]
+fn invalid_utf8_from_the_host_does_not_abort() {
+    use apolisp::adapters::wasm;
+    let bad = [0x66, 0x6f, 0xff, 0x6f];
+    let ptr = wasm::alloc(bad.len());
+    // SAFETY: as above; the bytes are deliberately not valid UTF-8.
+    let out = unsafe {
+        std::ptr::copy_nonoverlapping(bad.as_ptr(), ptr, bad.len());
+        let len = wasm::eval(ptr, bad.len());
+        String::from_utf8_lossy(std::slice::from_raw_parts(wasm::out_ptr(), len)).into_owned()
+    };
+    assert!(out.contains("not valid UTF-8"), "got {out:?}");
+}
+
+/// The page must not re-implement "is this form finished". Two answers to that
+/// is how a prompt starts hanging on a typo (ADR-044 part 5), so the driver
+/// exports the reader's answer.
+#[cfg(feature = "wasm")]
+#[test]
+fn wants_more_is_the_readers_answer_and_not_a_second_one() {
+    use apolisp::adapters::wasm;
+    for (src, want) in [("(+ 1", true), ("(+ 1 2)", false), ("(+ 1))", false)] {
+        let ptr = wasm::alloc(src.len());
+        // SAFETY: as above.
+        let got = unsafe {
+            std::ptr::copy_nonoverlapping(src.as_ptr(), ptr, src.len());
+            wasm::wants_more(ptr, src.len()) == 1
+        };
+        assert_eq!(got, want, "{src:?}");
+        assert_eq!(
+            got,
+            apolisp::session::wants_more(src),
+            "{src:?}: the export disagrees with the reader it wraps"
+        );
+    }
+}

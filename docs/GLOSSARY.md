@@ -48,10 +48,14 @@ machinery that does not exist.
 ## Pipeline
 
 **reader** — Turns source text into forms. Not "parser": it is character-driven,
-dispatches on reader macros, and produces data rather than a grammar-shaped tree.
+dispatching on the leading byte, and produces data rather than a grammar-shaped
+tree.
 
 **reader macro** — A character-triggered extension to the reader (`#foo`, custom
 delimiters). Registered per file and frozen for that parse (ADR-008, Q1).
+**Decided, never built** — there is no registry, and `#` is not a dispatch
+character; `##Inf` and friends are atom text. ADR-066 has the status and the
+path new literals take instead.
 
 **printer** — Forms and values back to text. Paired with the reader by the
 round-trip property test.

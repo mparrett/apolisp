@@ -3991,6 +3991,75 @@ the surface.
 
 ---
 
+### ADR-066 — ADR-008 has no code, and literals do not wait for it
+
+*(New, 2026-08-07. Does not supersede ADR-008; that decision stands, for the
+parse it eventually governs. Prompted by the sugar survey behind Q40.)*
+
+**Decision.** Three parts.
+
+1. **ADR-008 is Active and unimplemented, and that is now written down.** There
+   is no reader-macro registry in `src/lib.rs`. `#` is not a dispatch character;
+   `##Inf`, `##-Inf` and `##NaN` are matched as *atom text* inside `read_atom`.
+   The entry decided a shape for a mechanism that was never built, and nothing
+   said so, so a reader reasonably takes it for a hook that exists.
+2. **The fork inside ADR-008 is undecided and named here.** A reader macro is
+   either **(a)** a selection from a fixed menu of readers written in Rust, or
+   **(b)** language code that runs at read time. ADR-008 says "the Racket
+   `#lang` shape", which points at (a); it says "reader macros", and
+   `GLOSSARY.md` says "character-triggered extension", which point at (b). The
+   two differ by an order of magnitude and the entry does not choose.
+3. **Until a program cannot spell a literal it needs, new literals take the
+   `##Inf` path.** ADR-032 added three literals with no reader machinery at all
+   — a special case on atom text, roughly ten lines. Sets, character literals,
+   and regex literals are reachable the same way. The registry is not a
+   prerequisite for any of them, and treating it as one is what makes the
+   reader look blocked.
+
+**Why (b) is not a line-count question.** `read_all(src, &mut Interner)` is the
+reader's entire world; it has no `Vm`. Giving it one means reading and
+evaluating interleave, and then `.forms` stops meaning *what the reader
+produced* and starts meaning *what the reader produced given evaluation*. That
+is the phase separation the per-phase corpus was built on — ADR-040's "each
+phase's golden shows its own job" — and it is the oracle, not an ergonomic. Rule
+5 compounds it: user code at read time can reach the gensym counter and map
+iteration. **(b) is refused on the oracle rather than on the budget**, which
+means a bigger budget would not buy it.
+
+**Why (a) is affordable and still not built.** Estimated 80–120 lines for the
+mechanism, and that estimate should be read as low: ADR-065 predicted 12 and
+paid 24, Q40's branch predicted 20 and paid 27, so this project's estimates run
+roughly a third under. Core is **7,137 of 7,500 as of 2026-08-07**, so the
+mechanism alone spends a quarter to a third of the remaining headroom and
+delivers no sugar; each actual sugar costs more on top. The layout half — SRFI
+49/110/119, an indent stack and a precedence parser — was measured by the
+sibling analysis at roughly doubling the reader, which here is 472 → ~900. That
+does not fit and is not close.
+
+**The ethos argument, which outlasts the budget one.** A registry is an
+extension mechanism, and `ETHOS.md`'s non-goals name *plugin architectures* and
+*"everything is extensible"* outright. One user means the cheap move is to write
+the literal into the reader, not to build a way for someone else to. ADR-008
+decided a shape for extensibility this project says it does not want; it stands
+because a `#lang`-style selection is still the right answer *if* the day comes,
+not because the day is expected.
+
+**Cost.** A page, and a standing invitation to re-litigate. Nothing in the code
+changes. The `##Inf` path is a per-literal special case, so N literals cost N
+special cases with no shared mechanism — accepted deliberately, because the
+crossover is far past any N this language is going to want, and a mechanism
+built at N=1 is the thing being refused.
+
+**Rejected.** *Building the (a) mechanism now* — it is affordable and has no
+customer, which is the mistake Q40 recorded from the other end: threading was
+built, measured, and did not earn its place. *Marking ADR-008 superseded* — its
+decision is right and unspent; what was wrong is the silence about its status.
+*Filing this as an erratum* — errata correct a reason inside a standing entry,
+and the thing being added here is a decision about what happens next, which is
+what an entry is for.
+
+---
+
 ## Errata
 
 Factual corrections to entries whose **decision still stands**. A wrong reason is

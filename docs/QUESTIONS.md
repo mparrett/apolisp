@@ -625,13 +625,12 @@ repeat a step name.
 
 Two smaller pieces sit behind this one and do not depend on it:
 
-- **ADR-008 is decided and unimplemented.** Reader macros are "registered per
-  file, declared near the top, frozen for that parse", and there is no registry
-  in `src/lib.rs` — only a comment noting the reader has no tokenizer to fight
-  reader-macro dispatch. Any layout or infix sugar (SRFI 49/110/119, and the
-  parked analysis at `project-docs/docs/wallisp/project_incoming/`) needs that
-  hook built first, so the reader half of sugar is further away than ADR-008
-  makes it look.
+- **ADR-008 is decided and unimplemented** — **answered by ADR-066**, which
+  writes down that there is no registry, names the fork ADR-008 left open (a
+  menu of Rust readers, or language code at read time), and routes new literals
+  through the `##Inf` path instead. The reader half of sugar is therefore
+  further away than ADR-008 makes it look, and further than the budget alone
+  would suggest.
 - **The reader's own sugar attributes spans by a rule no entry states.** `'x`
   synthesizes a `quote` symbol with no source text and gives it the span of the
   punctuation. ADR-026 decides what a *macro*-built node gets and says nothing

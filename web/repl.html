@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>apolisp — REPL</title>
+<!--
+  A maintained page (ADR-067), unlike the write-ups in docs/ which are frozen at
+  2026-08-01 by ADR-057. It makes claims about the language as it is now, so it
+  has an obligation to change when the code does.
+
+  Self-contained on purpose: inline CSS and JS, no CDN, no font fetch. The only
+  thing it loads is apolisp.wasm, which the Pages workflow builds from source on
+  every deploy rather than reading a checked-in binary — the sibling project
+  recorded a build where the committed .wasm silently drifted from its source,
+  and a REPL that runs yesterday's language is worse than no REPL.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfbf9; --fg: #1a1a18; --dim: #6b6b66;
+    --rule: #e0e0da; --accent: #7a4f2a; --err: #a03328;
+    --panel: #f3f3ef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16161a; --fg: #e4e4de; --dim: #8b8b84;
+      --rule: #2c2c32; --accent: #d0a072; --err: #e08a7e;
+      --panel: #1e1e24;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  header {
+    padding: 1rem 1.25rem; border-bottom: 1px solid var(--rule);
+    display: flex; flex-wrap: wrap; gap: .75rem; align-items: baseline;
+  }
+  h1 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: .01em; }
+  header .sub { color: var(--dim); font-size: .8rem; }
+  header a { color: var(--accent); }
+  header .sub { margin-left: auto; }
+  main {
+    flex: 1; overflow-y: auto; padding: 1rem 1.25rem;
+  }
+  #transcript { white-space: pre-wrap; word-break: break-word; margin: 0; }
+  .echo { color: var(--dim); }
+  .echo .caret { color: var(--accent); }
+  .err { color: var(--err); }
+  footer {
+    border-top: 1px solid var(--rule); background: var(--panel);
+    padding: .6rem 1.25rem 1rem;
+  }
+  .prompt { display: flex; gap: .5rem; align-items: flex-start; }
+  .prompt .caret { color: var(--accent); padding-top: .35rem; }
+  textarea {
+    flex: 1; background: transparent; color: inherit; border: 0; outline: 0;
+    font: inherit; resize: none; padding: .35rem 0; overflow: hidden;
+  }
+  .hint { color: var(--dim); font-size: .75rem; margin-top: .4rem; }
+  kbd {
+    font: inherit; font-size: .95em; border: 1px solid var(--rule);
+    border-bottom-width: 2px; border-radius: 3px; padding: 0 .3em;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>apolisp</h1>
+  <span class="sub" id="status">loading…</span>
+</header>
+
+<main id="scroll">
+<pre id="transcript"></pre>
+</main>
+
+<footer>
+  <div class="prompt">
+    <span class="caret" id="caret">&gt;</span>
+    <textarea id="input" rows="1" autofocus spellcheck="false"
+              autocapitalize="off" autocorrect="off"
+              aria-label="apolisp input"></textarea>
+  </div>
+  <div class="hint">
+    <kbd>Enter</kbd> evaluates — an unfinished form keeps taking lines.
+    <kbd>Shift</kbd>+<kbd>Enter</kbd> forces a newline, <kbd>↑</kbd>/<kbd>↓</kbd> walks history.
+  </div>
+</footer>
+
+<script>
+(async () => {
+  const transcript = document.getElementById('transcript');
+  const scroll = document.getElementById('scroll');
+  const input = document.getElementById('input');
+  const caret = document.getElementById('caret');
+  const status = document.getElementById('status');
+
+  const write = (text, cls) => {
+    const node = document.createElement('span');
+    if (cls) node.className = cls;
+    node.textContent = text;
+    transcript.appendChild(node);
+    scroll.scrollTop = scroll.scrollHeight;
+  };
+
+  let wasm;
+  try {
+    const res = await fetch('./apolisp.wasm');
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    // Not instantiateStreaming: it needs the exact application/wasm MIME type,
+    // and a page opened from the filesystem or served by a stricter host would
+    // fail on the content type rather than on anything real.
+    ({instance: wasm} = await WebAssembly.instantiate(await res.arrayBuffer(), {}));
+  } catch (e) {
+    status.textContent = 'failed to load';
+    write(`could not load apolisp.wasm: ${e.message}\n`, 'err');
+    input.disabled = true;
+    return;
+  }
+
+  const e = wasm.exports;
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  // Re-read every time. Memory grows as the session allocates, and growth
+  // detaches the old ArrayBuffer — a cached view reads zeroes after that.
+  const mem = () => new Uint8Array(e.memory.buffer);
+
+  const put = (str) => {
+    const bytes = enc.encode(str);
+    const ptr = e.alloc(bytes.length);
+    mem().set(bytes, ptr);
+    return [ptr, bytes.length];
+  };
+  const evaluate = (src) => {
+    const len = e.eval(...put(src));
+    const at = e.out_ptr();
+    return dec.decode(mem().slice(at, at + len));
+  };
+  const wantsMore = (src) => e.wants_more(...put(src)) === 1;
+
+  status.innerHTML =
+    'the VM, compiled to wasm — ' +
+    '<a href="./index.html">write-ups</a>';
+  write('apolisp — the whole language, in the page, with no host to call.\n' +
+        'io/* is absent rather than refused: this build is compiled with every\n' +
+        'host capability cut, so there is nothing to sandbox.\n\n');
+
+  let buffered = '';
+  const history = [];
+  let historyAt = 0;
+
+  const resize = () => {
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  };
+  input.addEventListener('input', resize);
+
+  const submit = () => {
+    const line = input.value;
+    input.value = '';
+    resize();
+
+    buffered += (buffered ? '\n' : '') + line;
+    write(`${buffered === line ? '> ' : '  '}${line}\n`, 'echo');
+
+    if (!buffered.trim()) { buffered = ''; caret.textContent = '>'; return; }
+
+    // Keep taking lines only while the reader says the input stopped mid-form.
+    // The answer comes from the reader itself rather than from a paren count
+    // here: two answers to "is this finished" is how a prompt hangs on a typo.
+    if (wantsMore(buffered)) { caret.textContent = ' '; return; }
+
+    const src = buffered;
+    buffered = '';
+    caret.textContent = '>';
+    history.push(src);
+    historyAt = history.length;
+
+    const out = evaluate(src);
+    const bad = out.startsWith('--- threw') || out.startsWith('<repl>:');
+    write(out.endsWith('\n') ? out : `${out}\n`, bad ? 'err' : null);
+  };
+
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submit(); return; }
+    if (ev.key === 'ArrowUp' && historyAt > 0 && !input.value.includes('\n')) {
+      ev.preventDefault();
+      input.value = history[--historyAt];
+      resize();
+    } else if (ev.key === 'ArrowDown' && historyAt < history.length && !input.value.includes('\n')) {
+      ev.preventDefault();
+      historyAt++;
+      input.value = historyAt === history.length ? '' : history[historyAt];
+      resize();
+    }
+  });
+
+  document.addEventListener('click', (ev) => {
+    if (!window.getSelection().toString() && !ev.target.closest('a')) input.focus();
+  });
+})();
+</script>
+
+</body>
+</html>

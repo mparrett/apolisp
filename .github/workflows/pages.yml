@@ -1,15 +1,29 @@
 name: Pages
 
+# Two kinds of page, and the difference is maintenance (ADR-067).
+#
+# `docs/*.html` are the write-ups: thirteen dated artifacts, frozen at
+# 2026-08-01 by ADR-057, published unchanged. `web/` is maintained — it makes
+# claims about the language as it is now, so it is rebuilt from source on every
+# deploy rather than copied from a committed binary. A checked-in `.wasm` is how
+# a page ends up running a language the repository no longer has.
+#
 # What gets published is the copy step below, not a config file listing what to
 # leave out. A denylist is wrong the first time a directory is added and nobody
-# updates it; this can only ever publish the write-ups. Jekyll never runs — the
-# pages are self-contained HTML with inline CSS and have nothing to build.
+# updates it. Jekyll never runs — the pages are self-contained HTML with inline
+# CSS and have nothing to build.
 
 on:
   push:
     branches: [main]
     paths:
       - "docs/*.html"
+      - "web/**"
+      # The REPL is built from the language, so a source change republishes it.
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "justfile"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -31,13 +45,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Rust, with the wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      # The cargo invocation is kept identical to the `wasm` recipe in
+      # `justfile` — only `CARGO_TARGET_DIR` differs, which that recipe sets to
+      # keep clippy and check from invalidating each other locally. Duplicated
+      # deliberately rather than by installing `just` on every deploy: two short
+      # commands that must match are cheaper than a toolchain install. If one
+      # changes, change both.
+      - name: Build the REPL module
+        run: |
+          cargo rustc --lib --profile wasm-release \
+            --target wasm32-unknown-unknown \
+            --no-default-features --features wasm \
+            --crate-type cdylib
+          ls -l target/wasm32-unknown-unknown/wasm-release/apolisp.wasm
+
       # Printing the manifest is ADR-045's rule applied to publication: a
       # selection nobody can see is how you find out what shipped by visiting it.
-      - name: Assemble the site — the write-ups, and nothing else
+      - name: Assemble the site — the write-ups, the REPL, and nothing else
         run: |
           mkdir -p _site
           cp docs/*.html _site/
-          echo "publishing $(ls -1 _site | wc -l | tr -d ' ') pages:"
+          cp web/*.html _site/
+          cp target/wasm32-unknown-unknown/wasm-release/apolisp.wasm _site/
+          echo "publishing $(ls -1 _site | wc -l | tr -d ' ') files:"
           ls -1 _site
 
       - uses: actions/configure-pages@v5

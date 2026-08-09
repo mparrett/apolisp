@@ -20,21 +20,38 @@
 //!
 //! ## The ABI
 //!
-//! Three exports, and the caller owns the sequencing:
+//! Five exports, and the caller owns the sequencing:
 //!
 //! ```text
-//! alloc(n)        -> ptr      reserve n bytes for the input
-//! eval(ptr, len)  -> out_len  evaluate the UTF-8 at ptr; answer the reply length
-//! out_ptr()       -> ptr      where that reply starts
+//! alloc(n)             -> ptr      reserve n bytes for the input
+//! eval(ptr, len)       -> out_len  evaluate the UTF-8 at ptr; answer the reply length
+//! out_ptr()            -> ptr      where that reply starts
+//! out_kind()           -> 0|1|2    value | threw | did not read
+//! out_body()           -> offset   where the emitted output ends and the reply begins
+//! wants_more(ptr, len) -> 0|1      did the input stop mid-form?
 //! ```
 //!
-//! `out_ptr` is only valid until the next `eval`, which is the same contract
-//! `take_output` has and the reason the reply length comes back from `eval`
-//! rather than from a fourth export.
+//! `out_ptr`, `out_kind` and `out_body` describe the last `eval` and are
+//! replaced by the next one, which is the same contract `take_output` has.
+//!
+//! **`out_kind` exists because the reply is not self-describing.** A program
+//! that prints before it faults produces `before\n--- threw\n…`, so a caller
+//! that classifies by looking for a leading marker reads that as a success and
+//! renders a fault as ordinary output. Sniffing for the marker anywhere is no
+//! better — `(println "--- threw")` is a legal program. The status has to come
+//! from the side that knows, and `out_body` is the other half of it: bytes
+//! before that offset were emitted by the program and bytes from it on are this
+//! layer's answer, so a caller can style the two differently instead of
+//! guessing where one ends.
 
 use crate::printer;
 use crate::session::{Ended, Session};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+
+/// What the last `eval` answered with. The numbers are the ABI.
+pub const KIND_VALUE: u32 = 0;
+pub const KIND_THREW: u32 = 1;
+pub const KIND_UNREAD: u32 = 2;
 
 thread_local! {
     /// One session for the life of the page, so a function defined in one input
@@ -42,6 +59,8 @@ thread_local! {
     /// host it is driven from (ADR-044 parts 2 and 3).
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static KIND: Cell<u32> = const { Cell::new(KIND_VALUE) };
+    static BODY: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Reserve `n` bytes the caller can write input into.
@@ -78,17 +97,28 @@ pub unsafe extern "C" fn eval(ptr: *const u8, len: usize) -> usize {
         Ok(s) => s,
         // Not a panic: `panic = "abort"` in a wasm build takes the page with it,
         // and malformed input from the host is not a reason to lose the session.
-        Err(e) => return store(&format!("apolisp: input is not valid UTF-8: {e}")),
+        Err(e) => {
+            return store(
+                &format!("apolisp: input is not valid UTF-8: {e}"),
+                KIND_UNREAD,
+                0,
+            )
+        }
     };
     SESSION.with(|cell| {
         let mut slot = cell.borrow_mut();
         let session = slot.get_or_insert_with(Session::new);
-        let text = match session.eval(src) {
+        match session.eval(src) {
             Ok(ended) => {
+                // Everything the program printed, then this layer's answer. The
+                // boundary between them is `out_body`, recorded here because it
+                // is the only place that still knows where it fell.
                 let mut text = session.take_output();
-                match ended {
+                let body = text.len();
+                let kind = match ended {
                     Ended::Value(v) => {
                         text.push_str(&printer::print(&v, &session.vm.interner));
+                        KIND_VALUE
                     }
                     Ended::Threw(unwind) => {
                         text.push_str("--- threw\n");
@@ -97,14 +127,27 @@ pub unsafe extern "C" fn eval(ptr: *const u8, len: usize) -> usize {
                             text.push_str("\n--- suppressed\n");
                             text.push_str(&printer::print(v, &session.vm.interner));
                         }
+                        KIND_THREW
                     }
-                }
-                text
+                };
+                store(&text, kind, body)
             }
-            Err(e) => e.render("<repl>", src),
-        };
-        store(&text)
+            // Nothing ran, so there is no emitted output for the body to follow.
+            Err(e) => store(&e.render("<repl>", src), KIND_UNREAD, 0),
+        }
     })
+}
+
+/// How the last `eval` ended: `0` a value, `1` a throw, `2` never read.
+#[no_mangle]
+pub extern "C" fn out_kind() -> u32 {
+    KIND.with(Cell::get)
+}
+
+/// Byte offset in the last reply where the program's own output stops.
+#[no_mangle]
+pub extern "C" fn out_body() -> usize {
+    BODY.with(Cell::get)
 }
 
 /// Where the last reply starts. Valid until the next `eval`.
@@ -129,7 +172,9 @@ pub unsafe extern "C" fn wants_more(ptr: *const u8, len: usize) -> u32 {
     }
 }
 
-fn store(text: &str) -> usize {
+fn store(text: &str, kind: u32, body: usize) -> usize {
+    KIND.with(|c| c.set(kind));
+    BODY.with(|c| c.set(body));
     OUT.with(|cell| {
         let mut out = cell.borrow_mut();
         *out = text.as_bytes().to_vec();

@@ -24,7 +24,7 @@ json = ["dep:serde_json"]
 # Not a capability and deliberately not in `default`: the wasm driver is only
 # meaningful with every other feature *cut*, which is why `just wasm` builds it
 # with `--no-default-features`. No dependency, so ADR-014 is untouched — the
-# ABI is three `extern "C"` functions rather than a bindings generator.
+# ABI is five `extern "C"` functions rather than a bindings generator.
 wasm = []
 
 # The browser build only, and kept *out* of `[profile.release]` on purpose:

@@ -81,7 +81,10 @@
 <footer>
   <div class="prompt">
     <span class="caret" id="caret">&gt;</span>
-    <textarea id="input" rows="1" autofocus spellcheck="false"
+    <!-- Disabled until the module is instantiated. The handlers attach after a
+         ~200KB fetch, so an enabled box would take keystrokes that nothing is
+         listening for yet and drop them without a mark. -->
+    <textarea id="input" rows="1" disabled spellcheck="false"
               autocapitalize="off" autocorrect="off"
               aria-label="apolisp input"></textarea>
   </div>
@@ -158,6 +161,8 @@
   write('apolisp — the whole language, in the page, with no host to call.\n' +
         'io/* is absent rather than refused: this build is compiled with every\n' +
         'host capability cut, so there is nothing to sandbox.\n\n');
+  input.disabled = false;
+  input.focus();
 
   let buffered = '';
   const history = [];

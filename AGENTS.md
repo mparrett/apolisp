@@ -67,6 +67,11 @@ a clippy error because neither check was in the one command anyone runs.
   true as of 2026-08-01 and **not maintained**. Do not refresh their counts
   when the code moves; a stale number in a dated artifact is not a defect. A
   later phase is a new series, not an edit to this one.
+- **`web/` is the opposite, and the split is the point** (ADR-067). It is
+  maintained: it claims things about the language *as it is now*, so it has to
+  change when the code does. Its `.wasm` is built from source on every deploy
+  and never committed. `docs/*.html` frozen, `web/` live — check which one you
+  are editing before you decide whether a stale number is a defect.
 
 ## Habits that have already paid
 

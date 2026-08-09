@@ -8,7 +8,9 @@ Ten milestones are in: reader, printer, compiler, register VM, macros,
 serializable machine state, and host adapters for the terminal, TCP, and JSON.
 
 **Start here:** [`docs/GUIDE.md`](docs/GUIDE.md) — build it, run a program, and
-the language on one page. Living document (ADR-064). The
+the language on one page. Living document (ADR-064). Or
+[run it in the browser](https://mparrett.github.io/apolisp/repl.html) — the
+whole VM as a ~200KB wasm module with no host to call (ADR-067). The
 [write-ups](https://mparrett.github.io/apolisp/) are the long account of how it
 got here; they are frozen and dated.
 

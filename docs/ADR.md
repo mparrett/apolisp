@@ -4060,6 +4060,76 @@ what an entry is for.
 
 ---
 
+### ADR-067 — A third kind of page: `web/`, maintained, and built from source
+
+*(New, 2026-08-08. Does not touch ADR-057 — the write-ups stay frozen at
+2026-08-01 and stay at `docs/*.html`. Extends ADR-064's two kinds to three.)*
+
+**Decision.** `web/` holds **maintained HTML**, published by the Pages workflow
+alongside the frozen write-ups. Its first inhabitant is `web/repl.html`, the
+language running in the browser. The `.wasm` it loads is **built from source on
+every deploy and never committed**.
+
+**Three kinds now, and the axis is maintenance, not format.** ADR-064 drew the
+line as *HTML here is frozen, Markdown is maintained*, and that was exactly
+right for a guide. It does not survive contact with a REPL, which has to be HTML
+and has to be current. So the invariant is restated with the "here" made
+load-bearing:
+
+| | maintained? | where |
+|---|---|---|
+| the write-ups | no — dated 2026-08-01 | `docs/*.html` |
+| the guide | yes | `docs/GUIDE.md` |
+| the REPL | yes | `web/` |
+
+**Why not `docs/repl.html`.** ADR-064 already rejected this shape for the guide,
+and the reason transfers unchanged: a living page in that directory "would
+inherit the frozen footer, the dated voice, and the reader's assumption that
+neither moves". The publish step is a glob — `cp docs/*.html _site/` — so a
+fourteenth file there joins the frozen series by default and nobody has to
+decide to put it in.
+
+**Why the module is built rather than committed.** A checked-in binary is how a
+page ends up running a language the repository no longer has. `wallisp` has the
+receipt: `docs/notes/key_facts.md` there records two commits that left the
+committed `.wasm` stale, "internally consistent" afterwards but rebuilding to
+different bytes than what was shipped. Building on deploy costs a Rust toolchain
+in the workflow and removes the whole class.
+
+**On the prose budget, stated rather than left to be noticed.** ADR-056 counts
+`docs/`, so `web/` is outside it — and the budget test's own comment warns that
+"the moment a budget can be satisfied by moving a file, it measures where files
+are rather than how much there is". This is not that move. A REPL shell is an
+*application*: inline CSS, an ABI, an event loop. ADR-056's cap is a tripwire
+against prose getting carried away, and counting a program's markup against it
+would measure the wrong thing in both directions. If `web/` ever holds prose,
+that is the moment for an entry, not this one.
+
+**Cost.** Three things got more expensive.
+
+1. **A deploy is now a build.** The workflow needs `wasm32-unknown-unknown` and
+   compiles the crate; a Pages run can now fail for a reason that has nothing to
+   do with a page.
+2. **One duplicated command.** The cargo invocation exists in `justfile` and in
+   the workflow, differing only in `CARGO_TARGET_DIR`. Installing `just` on
+   every deploy to remove the duplication costs more than the duplication does,
+   so both carry a comment naming the other.
+3. **A maintenance obligation, accepted deliberately.** This is the first page
+   in the repo that is wrong when the code moves. ADR-057 exists to refuse that
+   obligation for thirteen documents; this entry takes it on for one, and the
+   defence is that a REPL is falsifiable by opening it, which a write-up's
+   decision count is not.
+
+**Rejected.** *Unfreezing the write-ups so everything is one live site* — it
+does not publish anything, because what blocked a live page was the publish glob
+and not the freeze; it buys 3,220 lines to synchronise by hand forever, which is
+the burden ADR-057 exists to refuse; and it returns nine pages to stating counts
+in the present tense with no date. *Committing `apolisp.wasm`* — see above.
+*Serving the REPL from a separate repository* — the module is built from this
+source and versioned with it; splitting them is how the two get out of step.
+
+---
+
 ## Errata
 
 Factual corrections to entries whose **decision still stands**. A wrong reason is

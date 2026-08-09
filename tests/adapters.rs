@@ -638,6 +638,15 @@ fn the_editor_shell_still_fits_the_core() {
 /// Put a string into the module's memory the way a caller does, and evaluate it.
 #[cfg(feature = "wasm")]
 fn wasm_eval(src: &str) -> String {
+    // The whole byte range `out_ptr`/`eval` describe — what a caller that
+    // ignores `out_body` sees, which is what most of these cases care about.
+    let (_, emitted, reply) = wasm_reply(src);
+    format!("{emitted}{reply}")
+}
+
+/// The whole answer: kind, the program's own output, and this layer's reply.
+#[cfg(feature = "wasm")]
+fn wasm_reply(src: &str) -> (u32, String, String) {
     use apolisp::adapters::wasm;
     let bytes = src.as_bytes();
     let ptr = wasm::alloc(bytes.len());
@@ -646,7 +655,12 @@ fn wasm_eval(src: &str) -> String {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
         let len = wasm::eval(ptr, bytes.len());
         let out = std::slice::from_raw_parts(wasm::out_ptr(), len);
-        String::from_utf8_lossy(out).into_owned()
+        let body = wasm::out_body();
+        (
+            wasm::out_kind(),
+            String::from_utf8_lossy(&out[..body]).into_owned(),
+            String::from_utf8_lossy(&out[body..]).into_owned(),
+        )
     }
 }
 
@@ -731,4 +745,40 @@ fn wants_more_is_the_readers_answer_and_not_a_second_one() {
             "{src:?}: the export disagrees with the reader it wraps"
         );
     }
+}
+
+/// A form that prints *and then* faults is the case a caller cannot classify by
+/// reading the reply, and the reason `out_kind` exists.
+///
+/// `(do (println "before") (first 1))` answers `before\n--- threw…`. Anything
+/// keying off a leading marker calls that a success and renders a fault as
+/// ordinary output; anything sniffing for the marker anywhere misreads
+/// `(println "--- threw")`, which is a legal program. Both are checked here.
+#[cfg(feature = "wasm")]
+#[test]
+fn a_throw_after_emitted_output_is_still_a_throw() {
+    let (kind, emitted, reply) = wasm_reply("(do (println \"before\") (first 1))");
+    assert_eq!(
+        kind,
+        apolisp::adapters::wasm::KIND_THREW,
+        "{emitted:?} {reply:?}"
+    );
+    assert_eq!(emitted, "before\n", "the program's own output");
+    assert!(reply.starts_with("--- threw\n"), "got {reply:?}");
+
+    // The other direction: a program may print the marker and still succeed.
+    let (kind, emitted, reply) = wasm_reply("(do (println \"--- threw\") 1)");
+    assert_eq!(
+        kind,
+        apolisp::adapters::wasm::KIND_VALUE,
+        "a printed marker is not a fault"
+    );
+    assert_eq!(emitted, "--- threw\n");
+    assert_eq!(reply, "1");
+
+    // And input that never ran is its own kind, distinct from a throw.
+    let (kind, emitted, reply) = wasm_reply("(");
+    assert_eq!(kind, apolisp::adapters::wasm::KIND_UNREAD);
+    assert_eq!(emitted, "", "nothing ran, so nothing was emitted");
+    assert!(reply.starts_with("<repl>:1:1:"), "got {reply:?}");
 }

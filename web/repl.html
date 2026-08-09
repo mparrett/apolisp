@@ -134,10 +134,21 @@
     mem().set(bytes, ptr);
     return [ptr, bytes.length];
   };
+  // The reply is not self-describing: a program that prints before it faults
+  // gives `before\n--- threw…`, so classifying by a leading marker reads a
+  // fault as ordinary output, and sniffing for the marker anywhere would
+  // misread `(println "--- threw")`. The status and the boundary both come
+  // from the module, which is the side that knows.
   const evaluate = (src) => {
     const len = e.eval(...put(src));
     const at = e.out_ptr();
-    return dec.decode(mem().slice(at, at + len));
+    const bytes = mem().slice(at, at + len);
+    const body = e.out_body();
+    return {
+      emitted: dec.decode(bytes.slice(0, body)),
+      reply: dec.decode(bytes.slice(body)),
+      kind: e.out_kind(),
+    };
   };
   const wantsMore = (src) => e.wants_more(...put(src)) === 1;
 
@@ -179,22 +190,40 @@
     history.push(src);
     historyAt = history.length;
 
-    const out = evaluate(src);
-    const bad = out.startsWith('--- threw') || out.startsWith('<repl>:');
-    write(out.endsWith('\n') ? out : `${out}\n`, bad ? 'err' : null);
+    // What the program printed is the program's, and stays unstyled even when
+    // the form it came from went on to fault.
+    const {emitted, reply, kind} = evaluate(src);
+    if (emitted) write(emitted.endsWith('\n') ? emitted : `${emitted}\n`);
+    write(reply.endsWith('\n') ? reply : `${reply}\n`, kind === 0 ? null : 'err');
+  };
+
+  // History moves only when the caret has nowhere left to go in that direction,
+  // so an arrow key inside a recalled multi-line form edits it rather than
+  // skipping past it. Guarding on "the value contains a newline" instead would
+  // trap the prompt on the first multi-line entry recalled: both directions
+  // would be refused and there would be no way back to a blank line.
+  const caretOnFirstLine = () =>
+    input.selectionStart === input.selectionEnd &&
+    !input.value.slice(0, input.selectionStart).includes('\n');
+  const caretOnLastLine = () =>
+    input.selectionStart === input.selectionEnd &&
+    !input.value.slice(input.selectionEnd).includes('\n');
+
+  const recall = (index) => {
+    historyAt = index;
+    input.value = index === history.length ? '' : history[index];
+    resize();
+    input.selectionStart = input.selectionEnd = input.value.length;
   };
 
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submit(); return; }
-    if (ev.key === 'ArrowUp' && historyAt > 0 && !input.value.includes('\n')) {
+    if (ev.key === 'ArrowUp' && historyAt > 0 && caretOnFirstLine()) {
       ev.preventDefault();
-      input.value = history[--historyAt];
-      resize();
-    } else if (ev.key === 'ArrowDown' && historyAt < history.length && !input.value.includes('\n')) {
+      recall(historyAt - 1);
+    } else if (ev.key === 'ArrowDown' && historyAt < history.length && caretOnLastLine()) {
       ev.preventDefault();
-      historyAt++;
-      input.value = historyAt === history.length ? '' : history[historyAt];
-      resize();
+      recall(historyAt + 1);
     }
   });
 
